@@ -58,14 +58,14 @@ async function load(){
 }
 function render(){
   app.innerHTML=`<div class="top">${me.role==='admin'?`<select id="bs">${boats.map(b=>`<option value="${b.id}" ${b.id===boat.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select>`:`<b style="flex:1">${esc(boat.name)}</b>`}
-  <button class="g" id="eb">Dados do barco</button><a href="/${esc(boat.slug)}" target="_blank"><button class="g">Ver cardápio</button></a><button class="g" onclick="out()">Sair</button></div>
+  <button class="g" id="eb">Dados do barco</button><button class="g" id="tt">🌐 Traduzir tudo</button><a href="/${esc(boat.slug)}" target="_blank"><button class="g">Ver cardápio</button></a><button class="g" onclick="out()">Sair</button></div>
   <h2>Categorias <button id="nc">+ Categoria</button></h2>
   ${cats.map(c=>`<div class="it ${c.active?'':'off'}"><span>${esc(c.icon||'')} ${esc(c.name)} <small>#${c.position}</small></span><span class="row"><button class="g" data-ec="${c.id}">Editar</button><button class="r" data-dc="${c.id}">Excluir</button></span></div>`).join('')}
   <h2>Produtos <button id="np">+ Produto</button></h2>
   ${cats.map(c=>{const l=prods.filter(p=>p.category_id===c.id);return l.length?`<div class="cat">${esc(c.icon||'')} ${esc(c.name)}</div>`+l.map(p=>`<div class="it ${p.active?'':'off'}"><span>${p.featured?'⭐ ':''}${esc(p.name)} <small>${money(p.price)}${(p.options||[]).length?' · '+p.options.length+' sub':''}</small></span><span class="row"><button class="g" data-ep="${p.id}">Editar</button><button class="r" data-dp="${p.id}">Excluir</button></span></div>`).join(''):''}).join('')}`;
   if($('#bs'))$('#bs').onchange=e=>{boat=boats.find(b=>b.id==e.target.value);load()};
   $('#eb').onclick=()=>form('Dados do barco',[['name','Nome','text'],['whatsapp','WhatsApp (só números, com 55)','text'],['instagram','Instagram (sem @)','text'],['cover_url','Foto de capa','img']],boat,async v=>{await sb.from('boats').update(v).eq('id',boat.id).then(chk);Object.assign(boat,v)});
-  $('#nc').onclick=()=>editCat({});$('#np').onclick=()=>editProd({});
+  $('#nc').onclick=()=>editCat({});$('#np').onclick=()=>editProd({});$('#tt').onclick=traduzirTudo;
 }
 async function tl(t,l){try{const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=pt&tl='+l+'&dt=t&q='+encodeURIComponent(t));const d=await r.json();return d[0].map(x=>x[0]||'').join('')||null}catch(e){return null}}
 const chk=r=>{if(r.error)throw r.error};
@@ -80,6 +80,33 @@ async function shrink(f,max=900){
   }catch(e){return f}
 }
 async function up(f){f=await shrink(f);const path=`${boat.slug}/${Date.now()}-${f.name.replace(/[^\w.]/g,'_')}`;const r=await sb.storage.from('product-images').upload(path,f);if(r.error)throw r.error;return sb.storage.from('product-images').getPublicUrl(path).data.publicUrl}
+
+// Traduz (EN/ES) tudo que ainda está sem tradução no barco selecionado: categorias, produtos e subprodutos
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function traduzirTudo(){
+  if(!confirm('Traduzir para inglês e espanhol tudo que ainda está sem tradução em "'+boat.name+'"?\nO que já foi traduzido não é alterado. Pode levar alguns minutos — não feche a página.'))return;
+  const b=$('#tt');b.disabled=true;
+  const jobs=[...cats.map(r=>({t:'categories',r,f:['name']})),...prods.map(r=>({t:'products',r,f:['name','description']}))];
+  let n=0,falhas=0,feitos=0,erro=null;
+  for(const j of jobs){
+    b.textContent=`Traduzindo… ${++n}/${jobs.length}`;
+    const r=j.r,tr=JSON.parse(JSON.stringify(r.translations||{})),upd={};let mudou=false;
+    for(const l of ['en','es'])for(const f of j.f){
+      if(r[f]&&!tr[l]?.[f]){const x=await tl(r[f],l);await wait(120);if(x){(tr[l]??={})[f]=x;mudou=true}else falhas++}
+    }
+    if(mudou)upd.translations=tr;
+    if(j.t==='products'&&Array.isArray(r.options)&&r.options.length){
+      const op=JSON.parse(JSON.stringify(r.options));let om=false;
+      for(const o of op)for(const l of ['en','es'])if(o.name&&!o.translations?.[l]?.name){
+        const x=await tl(o.name,l);await wait(120);if(x){o.translations??={};(o.translations[l]??={}).name=x;om=true}else falhas++}
+      if(om)upd.options=op;
+    }
+    if(Object.keys(upd).length){const e=(await sb.from(j.t).update(upd).eq('id',r.id)).error;if(e){erro=e.message;break}feitos++}
+  }
+  b.disabled=false;b.textContent='🌐 Traduzir tudo';
+  alert(erro?('Parou com erro: '+erro):`Pronto! ${feitos} itens traduzidos.`+(falhas?`\n${falhas} textos não puderam ser traduzidos agora. Clique em "Traduzir tudo" de novo para tentar só esses.`:''));
+  load();
+}
 
 function form(title,fields,v,save,extra='',after){
   const d=$('#dlg'),g=k=>k.startsWith('tr.')?v.translations?.[k.split('.')[1]]?.[k.split('.')[2]]:v[k];
